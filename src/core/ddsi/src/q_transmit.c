@@ -454,6 +454,28 @@ void add_Heartbeat (struct nn_xmsg *msg, struct ddsi_writer *wr, const struct wh
   encode_datawriter_submsg(msg, sm_marker, wr);
 }
 
+// SWIFT_ROS2_RELATED_SAMPLE_IDENTITY (swift-ros2): add the related sample identity of a
+// sample that has one to the inline QoS, as PID_RELATED_SAMPLE_IDENTITY of RTPS 2.5 and as
+// the parameter Fast DDS had for it before (0x800f, the only one a Fast DDS older than 2.13
+// reads). The value is a GUID and a sequence number (int32 high, uint32 low).
+static void nn_xmsg_addpar_related_sample_identity (struct nn_xmsg *m, const struct ddsi_serdata *serdata)
+{
+  static const nn_parameterid_t pids[] = { 0x0083, 0x800f };
+  unsigned char guid[16];
+  int64_t seq;
+  if (serdata->ops->get_related_sample_identity == NULL || !serdata->ops->get_related_sample_identity (serdata, guid, &seq))
+    return;
+  const int32_t high = (int32_t) (seq >> 32);
+  const uint32_t low = (uint32_t) seq;
+  for (size_t i = 0; i < sizeof (pids) / sizeof (pids[0]); i++)
+  {
+    unsigned char *p = nn_xmsg_addpar (m, pids[i], 24);
+    memcpy (p, guid, 16);
+    memcpy (p + 16, &high, 4);
+    memcpy (p + 20, &low, 4);
+  }
+}
+
 static dds_return_t create_fragment_message_simple (struct ddsi_writer *wr, seqno_t seq, struct ddsi_serdata *serdata, struct nn_xmsg **pmsg)
 {
 #define TEST_KEYHASH 0
@@ -508,6 +530,7 @@ static dds_return_t create_fragment_message_simple (struct ddsi_writer *wr, seqn
     nn_xmsg_addpar_keyhash (*pmsg, serdata, wr->force_md5_keyhash);
   if (serdata->statusinfo)
     nn_xmsg_addpar_statusinfo (*pmsg, serdata->statusinfo);
+  nn_xmsg_addpar_related_sample_identity (*pmsg, serdata);
   if (nn_xmsg_addpar_sentinel_ifparam (*pmsg) > 0)
   {
     data = nn_xmsg_submsg_from_marker (*pmsg, sm_marker);
@@ -649,18 +672,20 @@ dds_return_t create_fragment_message (struct ddsi_writer *wr, seqno_t seq, const
   DDSRT_STATIC_ASSERT_CODE (DATA_FLAG_INLINE_QOS == DATAFRAG_FLAG_INLINE_QOS);
   assert (!(ddcmn->smhdr.flags & DATAFRAG_FLAG_INLINE_QOS));
 
-  if (fragnum == 0)
   {
     int rc;
     /* Adding parameters means potential reallocing, so sm, ddcmn now likely become invalid */
-    if (wr->num_readers_requesting_keyhash > 0)
+    if (fragnum == 0 && wr->num_readers_requesting_keyhash > 0)
     {
       nn_xmsg_addpar_keyhash (*pmsg, serdata, wr->force_md5_keyhash);
     }
-    if (serdata->statusinfo)
+    if (fragnum == 0 && serdata->statusinfo)
     {
       nn_xmsg_addpar_statusinfo (*pmsg, serdata->statusinfo);
     }
+    /* SWIFT_ROS2_RELATED_SAMPLE_IDENTITY: on every fragment, as Fast DDS sends it, because a
+       reader takes the inline QoS of the fragment that arrives first */
+    nn_xmsg_addpar_related_sample_identity (*pmsg, serdata);
     rc = nn_xmsg_addpar_sentinel_ifparam (*pmsg);
     if (rc > 0)
     {

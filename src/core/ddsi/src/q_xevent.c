@@ -45,6 +45,7 @@
 #include "dds/ddsi/ddsi_tkmap.h"
 #include "dds/ddsi/ddsi_pmd.h"
 #include "dds/ddsi/ddsi_acknack.h"
+#include "dds/ddsi/ddsi_vendor.h"
 #include "dds__whc.h"
 
 #include "dds/ddsi/sysdeps.h"
@@ -855,7 +856,13 @@ static struct nn_xmsg *make_preemptive_acknack (struct xevent *ev, struct ddsi_p
   nn_xmsg_submsg_init (msg, sm_marker, SMID_ACKNACK);
   an->readerId = nn_hton_entityid (rwn->rd_guid.entityid);
   an->writerId = nn_hton_entityid (pwr->e.guid.entityid);
-  an->readerSNState.bitmap_base = toSN (1);
+  /* SWIFT_ROS2_EPROSIMA_PREEMPTIVE_ACKNACK (swift-ros2):
+     A Fast DDS writer answers an AckNack with base 0, the pre-emptive form of its own readers,
+     with a heartbeat at once, and one with base 1 only when its heartbeat period (3 s by
+     default) has passed.  A reader that is out of sync waits for that heartbeat to ask for
+     the samples the writer keeps for it. */
+  const bool wants_heartbeat_now = vendor_is_eprosima (pwr->c.vendor) && rwn->in_sync != PRMSS_SYNC;
+  an->readerSNState.bitmap_base = toSN (wants_heartbeat_now ? 0 : 1);
   an->readerSNState.numbits = 0;
   nn_count_t * const countp =
     (nn_count_t *) ((char *) an + offsetof (AckNack_t, bits) + NN_SEQUENCE_NUMBER_SET_BITS_SIZE (0));

@@ -1400,6 +1400,12 @@ static void leave_mcast_helper (struct ddsi_domaingv *gv, ddsi_tran_conn_t conn,
 }
 #endif /* DDS_HAS_NETWORK_PARTITIONS */
 
+static bool reader_retrieves_unseen_samples (const dds_qos_t *xqos)
+{
+  const char *value;
+  return ddsi_xqos_find_prop (xqos, DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES, &value) && strcmp (value, "true") == 0;
+}
+
 dds_return_t ddsi_new_reader_guid (struct ddsi_reader **rd_out, const struct ddsi_guid *guid, const struct ddsi_guid *group_guid, struct ddsi_participant *pp, const char *topic_name, const struct ddsi_sertype *type, const struct dds_qos *xqos, struct ddsi_rhc *rhc, ddsi_status_cb_t status_cb, void * status_entity)
 {
   /* see ddsi_new_writer_guid for commenets */
@@ -1443,7 +1449,8 @@ dds_return_t ddsi_new_reader_guid (struct ddsi_reader **rd_out, const struct dds
    * used for handling transient local data.
    */
   rd->handle_as_transient_local = (rd->xqos->durability.kind == DDS_DURABILITY_TRANSIENT_LOCAL) ||
-                                  (rd->e.guid.entityid.u == NN_ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER);
+                                  (rd->e.guid.entityid.u == NN_ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER) ||
+                                  reader_retrieves_unseen_samples (rd->xqos);
   rd->type = ddsi_sertype_ref (type);
   rd->request_keyhash = rd->type->request_keyhash;
   rd->ddsi2direct_cb = 0;

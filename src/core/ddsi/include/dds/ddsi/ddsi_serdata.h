@@ -166,6 +166,16 @@ typedef size_t (*ddsi_serdata_print_t) (const struct ddsi_sertype *type, const s
    - buf needs to be at least 16 bytes large */
 typedef void (*ddsi_serdata_get_keyhash_t) (const struct ddsi_serdata *d, struct ddsi_keyhash *buf, bool force_md5);
 
+// SWIFT_ROS2_RELATED_SAMPLE_IDENTITY (swift-ros2): the related sample identity of a
+// sample that has one, the identity DDS-RPC puts in a sample's inline QoS
+// (PID_RELATED_SAMPLE_IDENTITY). rmw_fastrtps_cpp names a service request with it on the
+// reply, and the reader that waits for the reply on the request.
+// - writer_guid: the 16 bytes of the GUID as they are on the wire
+// - seq: the sequence number
+// - returns false for a sample that has none
+// The operation is optional: a serdata implementation that leaves it null has none.
+typedef bool (*ddsi_serdata_get_related_sample_identity_t) (const struct ddsi_serdata *d, unsigned char writer_guid[16], int64_t *seq);
+
 #ifdef DDS_HAS_SHM
 typedef uint32_t(*ddsi_serdata_iox_size_t) (const struct ddsi_serdata* d);
 
@@ -197,8 +207,10 @@ struct ddsi_serdata_ops {
   ddsi_serdata_iox_size_t get_sample_size;
   ddsi_serdata_from_iox_t from_iox_buffer;
 #endif
+  ddsi_serdata_get_related_sample_identity_t get_related_sample_identity;
 };
 
+#define DDSI_SERDATA_HAS_RELATED_SAMPLE_IDENTITY 1
 #define DDSI_SERDATA_HAS_PRINT 1
 #define DDSI_SERDATA_HAS_FROM_SER_IOV 1
 #define DDSI_SERDATA_HAS_GET_KEYHASH 1
