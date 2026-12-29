@@ -155,12 +155,10 @@ static ssize_t ddsi_udp_conn_write (ddsi_tran_conn_t conn_cmn, const ddsi_locato
   // iOS WiFi truncates small UDP packets (64 bytes -> 56 bytes observed),
   // breaking RTPS HEARTBEAT/ACKNACK used in SEDP reliable discovery.
   //
-  // Strategy: linearize, zero-pad to 128 bytes, then set the last
-  // submessage's octetsToNextHeader to 0 so the receiver interprets all
-  // remaining bytes (including padding) as part of that submessage.
-  // For SPDP/SEDP PL_CDR payloads, trailing zeros after PID_SENTINEL
-  // are harmless. For HEARTBEAT/ACKNACK, otnh is never 0 so the
-  // receiver uses octetsToNextHeader directly and ignores trailing bytes.
+  // Strategy: linearize, then fill up to 128 bytes with an RTPS PAD submessage,
+  // which every receiver skips. The submessages in front of it keep their size:
+  // a DATA stretched over the padding has a larger payload, and Fast DDS refuses
+  // a payload larger than a fixed-size type can have.
 #define DDSI_UDP_PAD_THRESHOLD 128
 #define RTPS_HEADER_SIZE 20
   uint8_t padbuf[DDSI_UDP_PAD_THRESHOLD];
@@ -172,33 +170,38 @@ static ssize_t ddsi_udp_conn_write (ddsi_tran_conn_t conn_cmn, const ddsi_locato
     if (total > RTPS_HEADER_SIZE + RTPS_SUBMESSAGE_HEADER_SIZE && total < DDSI_UDP_PAD_THRESHOLD)
     {
       // Linearize all iovecs
+      memset (padbuf, 0, sizeof (padbuf));
       size_t off = 0;
       for (size_t i = 0; i < niov; i++) {
         memcpy (padbuf + off, iov[i].iov_base, iov[i].iov_len);
         off += iov[i].iov_len;
       }
-      // Find the last submessage and set its octetsToNextHeader to 0
-      // so the receiver uses (end - submsg) which includes our padding.
-      // Walk submessages starting after the 20-byte RTPS header.
-      size_t last_sm = RTPS_HEADER_SIZE;
+      // A submessage header starts on a multiple of 4 bytes.
+      const size_t pad_sm = (off + 3) & ~(size_t) 3;
+      // Find the last submessage. If it runs to the end of the message
+      // (octetsToNextHeader 0), give it its size, so that it ends before the PAD.
       size_t pos = RTPS_HEADER_SIZE;
       while (pos + RTPS_SUBMESSAGE_HEADER_SIZE <= off)
       {
-        last_sm = pos;
         uint16_t otn;
         memcpy (&otn, &padbuf[pos + 2], sizeof (otn));
-        if (otn == 0)
-          break; // last submessage already has otnh=0
-        size_t next = pos + RTPS_SUBMESSAGE_HEADER_SIZE + otn;
-        if (next >= off)
-          break; // this is the last submessage
+        const bool to_end = (otn == 0 && padbuf[pos] != SMID_PAD && padbuf[pos] != SMID_INFO_TS);
+        const size_t next = pos + RTPS_SUBMESSAGE_HEADER_SIZE + otn;
+        if (to_end || (next >= off && next != pad_sm))
+        {
+          otn = (uint16_t) (pad_sm - pos - RTPS_SUBMESSAGE_HEADER_SIZE);
+          memcpy (&padbuf[pos + 2], &otn, sizeof (otn));
+          break;
+        }
         pos = next;
       }
-      // Set last submessage's octetsToNextHeader to 0
-      padbuf[last_sm + 2] = 0;
-      padbuf[last_sm + 3] = 0;
-      // Zero-pad to threshold
-      memset (&padbuf[off], 0, DDSI_UDP_PAD_THRESHOLD - off);
+      if (pad_sm + RTPS_SUBMESSAGE_HEADER_SIZE <= DDSI_UDP_PAD_THRESHOLD)
+      {
+        const uint16_t otn = (uint16_t) (DDSI_UDP_PAD_THRESHOLD - pad_sm - RTPS_SUBMESSAGE_HEADER_SIZE);
+        padbuf[pad_sm] = SMID_PAD;
+        padbuf[pad_sm + 1] = (DDSRT_ENDIAN == DDSRT_LITTLE_ENDIAN) ? 1 : 0;
+        memcpy (&padbuf[pad_sm + 2], &otn, sizeof (otn));
+      }
       pad_iov.iov_base = padbuf;
       pad_iov.iov_len = DDSI_UDP_PAD_THRESHOLD;
       msg.msg_iov = &pad_iov;
