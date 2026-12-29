@@ -69,6 +69,16 @@ typedef struct dds_property_qospolicy {
   dds_binarypropertyseq_t binary_value;
 } dds_property_qospolicy_t;
 
+/* SWIFT_ROS2_RETRIEVE_UNSEEN_SAMPLES (swift-ros2): a volatile reader with this property set
+   to "true" asks a writer that it newly matches for the samples that writer still keeps for
+   it, as a transient-local reader does.  Without it such a reader starts at the last
+   sequence number in the first heartbeat of a writer of another vendor, and so never gets a
+   sample that arrived before the writer's discovery data, or one that was still being
+   reassembled when that heartbeat came.  A Fast DDS writer answers with the samples it wrote
+   since it matched the reader, and with a gap for the older ones.  The property is not
+   propagated in discovery. */
+#define DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES "swift_ros2.reader.retrieve_unseen_samples"
+
 typedef struct dds_durability_qospolicy {
   dds_durability_kind_t kind;
 } dds_durability_qospolicy_t;
